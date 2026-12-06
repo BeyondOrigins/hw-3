@@ -22,6 +22,7 @@ const (
 	maxSubmissionSize = 20 << 20
 	multipartMemory   = 1 << 20
 	maxServiceJSON    = 1 << 20
+	maxDownloadJSON   = 4 << 10
 	serviceTimeout    = 10 * time.Second
 )
 
@@ -93,12 +94,75 @@ func (g *gateway) routes() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /submissions", g.submit)
+	mux.HandleFunc("GET /submissions", g.downloadSubmission)
 	mux.HandleFunc("GET /assignments/{assignment_id}/reports", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), serviceTimeout)
 		defer cancel()
 		reportsProxy.ServeHTTP(w, r.WithContext(ctx))
 	})
 	return mux
+}
+
+func (g *gateway) downloadSubmission(w http.ResponseWriter, r *http.Request) {
+	// Different artifact IDs use the same public URL, so do not cache these responses.
+	w.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(w, r.Body, maxDownloadJSON)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "download request is too large"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "could not read download request"})
+		return
+	}
+
+	var input struct {
+		ArtifactID string `json:"artifact_id"`
+	}
+	if err := json.Unmarshal(body, &input); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "expected a JSON object with artifact_id"})
+		return
+	}
+	artifactID := strings.TrimSpace(input.ArtifactID)
+	if artifactID == "" || artifactID == "." || artifactID == ".." || strings.ContainsAny(artifactID, "/\\") {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid artifact_id"})
+		return
+	}
+
+	target := g.storeURL.JoinPath("artifacts", url.PathEscape(artifactID))
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
+	if err != nil {
+		writeServiceError(w, "Store", "", err)
+		return
+	}
+	resp, err := g.client.Do(req)
+	if err != nil {
+		writeServiceError(w, "Store", "", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment")
+		if length := resp.Header.Get("Content-Length"); length != "" {
+			w.Header().Set("Content-Length", length)
+		}
+		w.WriteHeader(http.StatusOK)
+		if _, err := io.Copy(w, resp.Body); err != nil {
+			log.Printf("stream artifact from Store: %v", err)
+			panic(http.ErrAbortHandler)
+		}
+	case http.StatusBadRequest:
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid artifact_id"})
+	case http.StatusNotFound:
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "artifact not found"})
+	default:
+		writeServiceError(w, "Store", "", fmt.Errorf("unexpected HTTP status %d", resp.StatusCode))
+	}
 }
 
 func (g *gateway) submit(w http.ResponseWriter, r *http.Request) {
