@@ -4,8 +4,8 @@ info:
   version: 0.1.0
   description: Публичный API Gateway для сдачи работ, проверки и скачивания исходных файлов.
 servers:
-  - url: http://localhost:8080
-    description: Локальный Gateway
+  - url: /
+    description: Gateway
 
 paths:
   /submissions:
@@ -21,7 +21,7 @@ paths:
         curl http://localhost:8080/submissions \
           -F 'student_id=student-123' \
           -F 'assignment_id=hw-3' \
-          -F 'file=@main.go'
+          -F 'file=@cmd/gateway/main.go'
         ```
       requestBody:
         required: true
@@ -96,32 +96,25 @@ paths:
         '504':
           $ref: '#/components/responses/GatewayTimeout'
 
+  /artifacts/{artifact_id}:
     get:
-      operationId: downloadSubmission
+      operationId: downloadArtifact
       summary: Скачать файл сдачи по artifact_id
       description: |
-        Передай `artifact_id` из ответа на сдачу в JSON-теле. Максимальный
-        размер тела — 4 КиБ. Для этого запроса используй клиент с поддержкой
-        тела в `GET`, например `curl`.
+        Передай в URL `artifact_id` из ответа на сдачу.
 
         ```sh
-        curl --request GET http://localhost:8080/submissions \
-          --header 'Content-Type: application/json' \
-          --data '{"artifact_id":"EXAMPLE_ARTIFACT_ID"}' \
+        curl http://localhost:8080/artifacts/EXAMPLE_ARTIFACT_ID \
           --output artifact.bin
         ```
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [artifact_id]
-              properties:
-                artifact_id:
-                  type: string
-                  minLength: 1
-                  example: EXAMPLE_ARTIFACT_ID
+      parameters:
+        - name: artifact_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+          example: EXAMPLE_ARTIFACT_ID
       responses:
         '200':
           description: Содержимое исходного файла.
@@ -137,19 +130,13 @@ paths:
           content:
             application/octet-stream: {}
         '400':
-          description: Некорректный JSON или недопустимый artifact_id.
+          description: Недопустимый artifact_id.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Файл с таким artifact_id отсутствует в Store.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '413':
-          description: Тело запроса превышает допустимый размер.
           content:
             application/json:
               schema:
