@@ -9,64 +9,84 @@ import (
 	"net"
 	"net/http"
 
+	"hw-3/cmd/analyze/application"
 	"hw-3/cmd/analyze/domain"
+	"hw-3/cmd/analyze/ports"
 )
 
 const maxAnalysisRequestSize = 1 << 20
 
 type AnalysisHandler struct {
-	downloader *ArtifactDownloader
-	analyze    func(io.ReadCloser) (domain.BuildReport, error)
-	sender     ReportSender
+	service *application.AnalysisService
+	sender  ReportSender
 }
 
 type ReportSender struct{}
 
-var _ http.Handler = (*AnalysisHandler)(nil)
-
-func NewAnalysisHandler(
-	downloader *ArtifactDownloader,
-	analyze func(io.ReadCloser) (domain.BuildReport, error),
-) *AnalysisHandler {
-	return &AnalysisHandler{downloader: downloader, analyze: analyze}
+func NewAnalysisHandler(service *application.AnalysisService) *AnalysisHandler {
+	return &AnalysisHandler{service: service}
 }
 
-func (handler *AnalysisHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxAnalysisRequestSize)
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			http.Error(w, "analysis request is too large", http.StatusRequestEntityTooLarge)
+func (handler *AnalysisHandler) CreateReport() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxAnalysisRequestSize)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "analysis request is too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "could not read analysis request", http.StatusBadRequest)
 			return
 		}
-		http.Error(w, "could not read analysis request", http.StatusBadRequest)
-		return
-	}
 
-	var input struct {
-		ArtifactID string `json:"artifact_id"`
-	}
-	if err := json.Unmarshal(body, &input); err != nil {
-		http.Error(w, "expected a JSON object with artifact_id", http.StatusBadRequest)
-		return
-	}
+		var metadata ports.ReportMetadata
+		if err := json.Unmarshal(body, &metadata); err != nil {
+			http.Error(w, "expected a JSON object with artifact_id and assignment_id", http.StatusBadRequest)
+			return
+		}
 
-	file, err := handler.downloader.Open(r.Context(), input.ArtifactID)
-	if err != nil {
-		writeDownloadError(w, err)
-		return
-	}
-	defer file.Close()
+		report, err := handler.service.AnalyzeSubmission(r.Context(), metadata)
+		if err != nil {
+			switch {
+			case errors.Is(err, application.ErrInvalidReportMetadata):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			case errors.Is(err, application.ErrArtifactDownload):
+				writeDownloadError(w, err)
+			case errors.Is(err, application.ErrReportSave):
+				log.Print(err)
+				http.Error(w, "could not save report", http.StatusInternalServerError)
+			default:
+				log.Print(err)
+				http.Error(w, "could not analyze artifact", http.StatusInternalServerError)
+			}
+			return
+		}
 
-	report, err := handler.analyze(file)
-	if err != nil {
-		log.Printf("analyze artifact: %v", err)
-		http.Error(w, "could not analyze artifact", http.StatusInternalServerError)
-		return
+		if err := handler.sender.SendReport(report, w); err != nil {
+			log.Printf("send report: %v", err)
+		}
 	}
-	if err := handler.sender.SendReport(report, w); err != nil {
-		log.Printf("send report: %v", err)
+}
+
+func (handler *AnalysisHandler) ListAssignmentReports() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		reports, err := handler.service.GetAssigmentReports(r.PathValue("assignment_id"))
+		if err != nil {
+			if errors.Is(err, application.ErrInvalidAssignmentID) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			log.Printf("list assignment reports: %v", err)
+			http.Error(w, "could not list assignment reports", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(reports); err != nil {
+			log.Printf("send assignment reports: %v", err)
+		}
 	}
 }
 

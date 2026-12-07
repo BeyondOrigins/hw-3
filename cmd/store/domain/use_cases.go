@@ -29,7 +29,6 @@ func (service *SubmissionService) SaveSubmission(reader io.Reader, metadata port
 	}
 
 	metadata.ArtifactID = rand.Text()
-	metadata.SubmissionID = rand.Text()
 	metadata.SubmittedAt = time.Now().UTC()
 	if err := service.repository.Save(reader, metadata); err != nil {
 		return ports.FileMetadata{}, fmt.Errorf("save submission: %w", err)

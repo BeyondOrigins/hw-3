@@ -1,0 +1,246 @@
+openapi: 3.1.1
+info:
+  title: ВышBuild API
+  version: 0.1.0
+  description: Публичный API Gateway для сдачи работ, проверки и скачивания исходных файлов.
+servers:
+  - url: http://localhost:8080
+    description: Локальный Gateway
+
+paths:
+  /submissions:
+    post:
+      operationId: createSubmission
+      summary: Сдать работу на проверку
+      description: |
+        Gateway сохраняет файл в Store и синхронно вызывает Analyze. Если файл
+        успел сохраниться, но вызов Analyze завершился ошибкой, ответ также
+        содержит `artifact_id`. Максимальный размер всего запроса — 20 МиБ.
+
+        ```sh
+        curl http://localhost:8080/submissions \
+          -F 'student_id=student-123' \
+          -F 'assignment_id=hw-3' \
+          -F 'file=@main.go'
+        ```
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [student_id, assignment_id, file]
+              properties:
+                student_id:
+                  type: string
+                  minLength: 1
+                  example: student-123
+                assignment_id:
+                  type: string
+                  minLength: 1
+                  example: hw-3
+                file:
+                  type: string
+                  format: binary
+                  description: Файл с работой.
+      responses:
+        '201':
+          description: Сдача сохранена, проверка выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResponse'
+              examples:
+                passed:
+                  summary: Непустой файл
+                  value:
+                    artifact_id: EXAMPLE_ARTIFACT_ID
+                    report:
+                      successful: true
+                      status: passed
+                      details: file is not empty
+                failed:
+                  summary: Пустой файл
+                  value:
+                    artifact_id: EXAMPLE_ARTIFACT_ID
+                    report:
+                      successful: false
+                      status: failed
+                      details: empty file
+        '400':
+          description: Некорректная multipart-форма или отсутствуют обязательные поля.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Сдача превышает допустимый размер запроса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Для сдачи требуется multipart/form-data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Gateway не смог обработать загруженный файл или подготовить запрос к Analyze.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+    get:
+      operationId: downloadSubmission
+      summary: Скачать файл сдачи по artifact_id
+      description: |
+        Передай `artifact_id` из ответа на сдачу в JSON-теле. Максимальный
+        размер тела — 4 КиБ. Для этого запроса используй клиент с поддержкой
+        тела в `GET`, например `curl`.
+
+        ```sh
+        curl --request GET http://localhost:8080/submissions \
+          --header 'Content-Type: application/json' \
+          --data '{"artifact_id":"EXAMPLE_ARTIFACT_ID"}' \
+          --output artifact.bin
+        ```
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [artifact_id]
+              properties:
+                artifact_id:
+                  type: string
+                  minLength: 1
+                  example: EXAMPLE_ARTIFACT_ID
+      responses:
+        '200':
+          description: Содержимое исходного файла.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                const: attachment
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/octet-stream: {}
+        '400':
+          description: Некорректный JSON или недопустимый artifact_id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Файл с таким artifact_id отсутствует в Store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Тело запроса превышает допустимый размер.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+  /assignments/{assignment_id}/reports:
+    get:
+      operationId: listAssignmentReports
+      summary: Получить отчёты по заданию
+      description: Если по заданию пока нет отчётов, возвращается пустой массив.
+      parameters:
+        - name: assignment_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: hw-3
+      responses:
+        '200':
+          description: Список сохранённых отчётов по заданию.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BuildReport'
+        '400':
+          description: Идентификатор задания пуст.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: assignment_id is required
+        '500':
+          description: Analyze не смог прочитать сохранённые отчёты.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: could not list assignment reports
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+
+components:
+  schemas:
+    SubmissionResponse:
+      type: object
+      required: [artifact_id, report]
+      properties:
+        artifact_id:
+          type: string
+          description: Общий идентификатор сдачи и её исходного файла.
+        report:
+          $ref: '#/components/schemas/BuildReport'
+    BuildReport:
+      type: object
+      required: [successful, status, details]
+      properties:
+        successful:
+          type: boolean
+        status:
+          type: string
+          enum: [passed, failed]
+        details:
+          type: string
+          description: Пояснение результата проверки.
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        artifact_id:
+          type: string
+          description: Идентификатор исходного файла, если ошибка возникла после его сохранения.
+  responses:
+    BadGateway:
+      description: Store или Analyze недоступен либо вернул неожиданный ответ.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    GatewayTimeout:
+      description: Истекло время ожидания ответа Store или Analyze.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

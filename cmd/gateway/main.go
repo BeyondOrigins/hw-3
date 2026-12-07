@@ -33,8 +33,7 @@ type gateway struct {
 }
 
 type savedSubmission struct {
-	SubmissionID string `json:"submission_id"`
-	ArtifactID   string `json:"artifact_id"`
+	ArtifactID string `json:"artifact_id"`
 }
 
 type analysisRequest struct {
@@ -49,8 +48,8 @@ type submissionResponse struct {
 }
 
 type errorResponse struct {
-	Error        string `json:"error"`
-	SubmissionID string `json:"submission_id,omitempty"`
+	Error      string `json:"error"`
+	ArtifactID string `json:"artifact_id,omitempty"`
 }
 
 func main() {
@@ -216,7 +215,7 @@ func (g *gateway) submit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var saved savedSubmission
-	if err := json.Unmarshal(storeReply, &saved); err != nil || saved.SubmissionID == "" || saved.ArtifactID == "" {
+	if err := json.Unmarshal(storeReply, &saved); err != nil || saved.ArtifactID == "" {
 		writeServiceError(w, "Store", "", errors.New("invalid submission receipt"))
 		return
 	}
@@ -228,12 +227,12 @@ func (g *gateway) submit(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		log.Printf("encode analysis request: %v", err)
-		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "could not prepare analysis request", SubmissionID: saved.SubmissionID})
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "could not prepare analysis request", ArtifactID: saved.ArtifactID})
 		return
 	}
 	report, err := g.post(r.Context(), g.analyzeURL.JoinPath("reports"), "application/json", bytes.NewReader(payload))
 	if err != nil {
-		writeServiceError(w, "Analyze", saved.SubmissionID, err)
+		writeServiceError(w, "Analyze", saved.ArtifactID, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, submissionResponse{savedSubmission: saved, Report: report})
@@ -283,7 +282,7 @@ func (g *gateway) post(ctx context.Context, target *url.URL, contentType string,
 	return data, nil
 }
 
-func writeServiceError(w http.ResponseWriter, service, submissionID string, err error) {
+func writeServiceError(w http.ResponseWriter, service, artifactID string, err error) {
 	log.Printf("%s: %v", service, err)
 	status := http.StatusBadGateway
 	message := service + " request failed"
@@ -292,7 +291,7 @@ func writeServiceError(w http.ResponseWriter, service, submissionID string, err 
 		status = http.StatusGatewayTimeout
 		message = service + " timed out"
 	}
-	writeJSON(w, status, errorResponse{Error: message, SubmissionID: submissionID})
+	writeJSON(w, status, errorResponse{Error: message, ArtifactID: artifactID})
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

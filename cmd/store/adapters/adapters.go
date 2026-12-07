@@ -75,9 +75,8 @@ func (fu *FileUploader) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	reply := struct {
-		SubmissionID string `json:"submission_id"`
-		ArtifactID   string `json:"artifact_id"`
-	}{SubmissionID: saved.SubmissionID, ArtifactID: saved.ArtifactID}
+		ArtifactID string `json:"artifact_id"`
+	}{ArtifactID: saved.ArtifactID}
 	if err := json.NewEncoder(w).Encode(reply); err != nil {
 		log.Printf("write submission response: %v", err)
 	}
