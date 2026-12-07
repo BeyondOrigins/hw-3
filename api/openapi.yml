@@ -179,7 +179,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/BuildReport'
+                  $ref: '#/components/schemas/AssignmentReport'
         '400':
           description: Идентификатор задания пуст.
           content:
@@ -208,6 +208,18 @@ components:
         artifact_id:
           type: string
           description: Общий идентификатор сдачи и её исходного файла.
+        report:
+          $ref: '#/components/schemas/BuildReport'
+    AssignmentReport:
+      type: object
+      required: [artifact_id, student_id, report]
+      properties:
+        artifact_id:
+          type: string
+          description: Идентификатор исходного файла.
+        student_id:
+          type: string
+          description: Идентификатор студента. Для ранее сохранённых отчётов без этого поля возвращается пустая строка.
         report:
           $ref: '#/components/schemas/BuildReport'
     BuildReport:

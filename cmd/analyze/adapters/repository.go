@@ -70,7 +70,7 @@ func (repo *SimpleReportRepository) Save(
 	return nil
 }
 
-func (repo *SimpleReportRepository) AssigmentReportsList(assignmentID string) ([]domain.BuildReport, error) {
+func (repo *SimpleReportRepository) AssigmentReportsList(assignmentID string) ([]ports.AssignmentReport, error) {
 	assignmentID = strings.TrimSpace(assignmentID)
 	if assignmentID == "" {
 		return nil, fmt.Errorf("assignment ID is required: %w", os.ErrInvalid)
@@ -80,7 +80,7 @@ func (repo *SimpleReportRepository) AssigmentReportsList(assignmentID string) ([
 		return nil, fmt.Errorf("list report files: %w", err)
 	}
 
-	reports := make([]domain.BuildReport, 0)
+	reports := make([]ports.AssignmentReport, 0)
 	for _, entry := range entries {
 		if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".json" {
 			continue
@@ -94,7 +94,11 @@ func (repo *SimpleReportRepository) AssigmentReportsList(assignmentID string) ([
 			return nil, fmt.Errorf("decode report %q: %w", entry.Name(), err)
 		}
 		if stored.Metadata.AssignmentID == assignmentID {
-			reports = append(reports, stored.Report)
+			reports = append(reports, ports.AssignmentReport{
+				ArtifactID: stored.Metadata.ArtifactID,
+				StudentID:  stored.Metadata.StudentID,
+				Report:     stored.Report,
+			})
 		}
 	}
 	return reports, nil

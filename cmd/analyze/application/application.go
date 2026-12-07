@@ -37,6 +37,7 @@ func (s *AnalysisService) AnalyzeSubmission(
 ) (domain.BuildReport, error) {
 	metadata.ArtifactID = strings.TrimSpace(metadata.ArtifactID)
 	metadata.AssignmentID = strings.TrimSpace(metadata.AssignmentID)
+	metadata.StudentID = strings.TrimSpace(metadata.StudentID)
 	if metadata.ArtifactID == "" || metadata.AssignmentID == "" {
 		return domain.BuildReport{}, ErrInvalidReportMetadata
 	}
@@ -58,7 +59,7 @@ func (s *AnalysisService) AnalyzeSubmission(
 	return report, nil
 }
 
-func (s *AnalysisService) GetAssigmentReports(assignmentID string) ([]domain.BuildReport, error) {
+func (s *AnalysisService) GetAssigmentReports(assignmentID string) ([]ports.AssignmentReport, error) {
 	assignmentID = strings.TrimSpace(assignmentID)
 	if assignmentID == "" {
 		return nil, ErrInvalidAssignmentID
